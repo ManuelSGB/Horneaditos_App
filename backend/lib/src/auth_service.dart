@@ -16,6 +16,11 @@ abstract interface class AuthService {
 
   Future<void> resetPassword(String email);
 
+  Future<void> verifyRecoveryOtp({
+    required String email,
+    required String token,
+  });
+
   Future<void> updatePassword(String password);
 
   Future<void> signOut();
@@ -60,6 +65,18 @@ class SupabaseAuthService implements AuthService {
   @override
   Future<void> resetPassword(String email) {
     return _client.auth.resetPasswordForEmail(email.trim());
+  }
+
+  @override
+  Future<void> verifyRecoveryOtp({
+    required String email,
+    required String token,
+  }) async {
+    await _client.auth.verifyOTP(
+      email: email.trim(),
+      token: token.trim(),
+      type: OtpType.recovery,
+    );
   }
 
   @override

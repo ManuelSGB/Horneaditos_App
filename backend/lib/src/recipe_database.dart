@@ -316,7 +316,13 @@ class RecipeDatabase {
         duracion = excluded.duracion,
         ingredientes = excluded.ingredientes,
         preparacion = excluded.preparacion,
-        imagen = excluded.imagen,
+        imagen = CASE
+          WHEN foro.imagen IS NOT NULL
+            AND foro.imagen NOT LIKE 'http://%'
+            AND foro.imagen NOT LIKE 'https://%'
+          THEN foro.imagen
+          ELSE excluded.imagen
+        END,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         sincronizado = 1

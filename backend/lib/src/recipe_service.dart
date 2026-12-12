@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:path/path.dart' as path;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'recipe.dart';
@@ -14,6 +16,8 @@ abstract interface class RecipeRepository {
   Future<List<Recipe>> getForumRecipes();
 
   Future<List<Recipe>> getMyRecipes();
+
+  Future<int> syncPending();
 
   Future<UserProfile> getCurrentProfile();
 
@@ -30,6 +34,7 @@ class RecipeService implements RecipeRepository {
        _connectivity = connectivity;
 
   static const _table = 'foro';
+  static const _imageBucket = 'recetas';
 
   final RecipeDatabase _database;
   final SupabaseClient _client;
@@ -278,9 +283,16 @@ class RecipeService implements RecipeRepository {
     var uploadedCount = 0;
     for (final recipe in pending) {
       try {
+        final remoteImageUrl = await _uploadRecipeImage(recipe, user.id);
+        final remoteRecipe = remoteImageUrl == recipe.imageUrl
+            ? recipe
+            : recipe.copyWith(imageUrl: remoteImageUrl);
         await _client
             .from(_table)
-            .upsert(recipe.toSupabaseMap(userId: user.id), onConflict: 'id');
+            .upsert(
+              remoteRecipe.toSupabaseMap(userId: user.id),
+              onConflict: 'id',
+            );
       } on Exception catch (error, stackTrace) {
         developer.log(
           'No se pudo sincronizar la receta ${recipe.id}; seguirá pendiente.',
@@ -294,6 +306,40 @@ class RecipeService implements RecipeRepository {
       uploadedCount++;
     }
     return uploadedCount;
+  }
+
+  Future<String?> _uploadRecipeImage(Recipe recipe, String userId) async {
+    final imagePath = recipe.imageUrl;
+    if (imagePath == null) return null;
+
+    final uri = Uri.tryParse(imagePath);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      return imagePath;
+    }
+
+    final file = File(imagePath);
+    if (!await file.exists()) {
+      throw FileSystemException('No se encontró la imagen local.', imagePath);
+    }
+
+    final extension = path.extension(imagePath).toLowerCase();
+    final contentType = switch (extension) {
+      '.jpg' || '.jpeg' => 'image/jpeg',
+      '.png' => 'image/png',
+      '.webp' => 'image/webp',
+      '.gif' => 'image/gif',
+      '.heic' => 'image/heic',
+      _ => throw FormatException('Formato de imagen no compatible: $extension'),
+    };
+    final storagePath = '$userId/${recipe.id}$extension';
+    await _client.storage
+        .from(_imageBucket)
+        .upload(
+          storagePath,
+          file,
+          fileOptions: FileOptions(upsert: true, contentType: contentType),
+        );
+    return _client.storage.from(_imageBucket).getPublicUrl(storagePath);
   }
 
   Future<List<Recipe>> restoreRecipesForCurrentUser() async {

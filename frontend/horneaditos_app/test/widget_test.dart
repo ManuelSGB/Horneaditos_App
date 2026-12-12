@@ -24,6 +24,9 @@ class FakeAuthService implements AuthService {
   String? registeredEmail;
   String? registeredPassword;
   String? updatedPassword;
+  String? resetEmail;
+  String? verifiedRecoveryEmail;
+  String? verifiedRecoveryToken;
 
   @override
   bool get hasSession => _hasSession;
@@ -55,7 +58,20 @@ class FakeAuthService implements AuthService {
   }
 
   @override
-  Future<void> resetPassword(String email) async {}
+  Future<void> resetPassword(String email) async {
+    resetEmail = email;
+  }
+
+  @override
+  Future<void> verifyRecoveryOtp({
+    required String email,
+    required String token,
+  }) async {
+    verifiedRecoveryEmail = email;
+    verifiedRecoveryToken = token;
+    _hasSession = true;
+    _authChanges.add(true);
+  }
 
   @override
   Future<void> updatePassword(String password) async {
@@ -76,6 +92,7 @@ class FakeRecipeRepository implements RecipeRepository {
     : recipes = recipes ?? <Recipe>[];
 
   final List<Recipe> recipes;
+  int syncCalls = 0;
 
   @override
   Future<Recipe> saveRecipe(Recipe recipe) async {
@@ -95,6 +112,20 @@ class FakeRecipeRepository implements RecipeRepository {
   @override
   Future<List<Recipe>> getMyRecipes() async =>
       recipes.where((recipe) => recipe.userId == 'user-1').toList();
+
+  @override
+  Future<int> syncPending() async {
+    syncCalls++;
+    var syncedCount = 0;
+    for (var index = 0; index < recipes.length; index++) {
+      final recipe = recipes[index];
+      if (recipe.userId == 'user-1' && !recipe.sincronizado) {
+        recipes[index] = recipe.copyWith(sincronizado: true);
+        syncedCount++;
+      }
+    }
+    return syncedCount;
+  }
 
   @override
   Future<UserProfile> getCurrentProfile() async => const UserProfile(
@@ -316,6 +347,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('EDITAR RECETA'), findsOneWidget);
+    expect(find.byKey(const ValueKey('back-from-recipe')), findsOneWidget);
     expect(
       tester
           .widget<TextFormField>(find.byKey(const ValueKey('recipe-name')))
@@ -350,6 +382,7 @@ void main() {
 
     await tester.tap(find.text('Agregar receta'));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('back-from-recipe')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('recipe-category')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('FRIOS').last);
@@ -388,6 +421,83 @@ void main() {
     expect(repository.recipes.single.name, 'Ensalada fresca');
     expect(repository.recipes.single.category, 'FRIOS');
     expect(find.text('Ensalada fresca'), findsOneWidget);
+  });
+
+  testWidgets('el formulario ofrece cámara o galería para elegir imagen', (
+    WidgetTester tester,
+  ) async {
+    final authService = FakeAuthService(initialSession: true);
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(
+      HorneaditosApp(
+        authService: authService,
+        recipeRepository: FakeRecipeRepository(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Agregar receta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Agregar receta'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('select-recipe-image')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Imagen de la receta'), findsOneWidget);
+    expect(find.byKey(const ValueKey('select-recipe-image')), findsOneWidget);
+    expect(find.text('Agregar imagen'), findsOneWidget);
+    expect(find.byKey(const ValueKey('recipe-image')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('select-recipe-image')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('recipe-image-camera')), findsOneWidget);
+    expect(find.byKey(const ValueKey('recipe-image-gallery')), findsOneWidget);
+    expect(find.text('Cámara'), findsOneWidget);
+    expect(find.text('Galería'), findsOneWidget);
+    Navigator.of(
+      tester.element(find.byKey(const ValueKey('recipe-image-camera'))),
+    ).pop();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('perfil muestra estado y permite sincronización manual', (
+    WidgetTester tester,
+  ) async {
+    final pendingRecipe = Recipe.create(
+      category: 'FRIOS',
+      name: 'Ensalada pendiente',
+      duration: '15 minutos',
+      ingredients: 'Fruta',
+      preparation: 'Mezclar',
+      userId: 'user-1',
+    );
+    final repository = FakeRecipeRepository(recipes: [pendingRecipe]);
+    final authService = FakeAuthService(initialSession: true);
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfilePage(
+          authService: authService,
+          recipeRepository: repository,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pendiente de sincronizar'), findsOneWidget);
+    final syncButton = find.byKey(ValueKey('sync-${pendingRecipe.id}'));
+    await tester.ensureVisible(syncButton);
+    await tester.tap(syncButton);
+    await tester.pumpAndSettle();
+
+    expect(repository.syncCalls, 1);
+    expect(repository.recipes.first.sincronizado, isTrue);
+    expect(find.text('Sincronizada en la nube'), findsOneWidget);
+    expect(find.text('Receta sincronizada en la nube.'), findsOneWidget);
+    expect(syncButton, findsNothing);
   });
 
   testWidgets('perfil permite borrar solo la receta propia y cambiar clave', (
@@ -448,5 +558,56 @@ void main() {
     await tester.tap(find.text('Actualizar'));
     await tester.pumpAndSettle();
     expect(authService.updatedPassword, 'nueva123');
+  });
+
+  testWidgets('restablece contraseña con OTP de seis dígitos', (
+    WidgetTester tester,
+  ) async {
+    final authService = FakeAuthService();
+    addTearDown(authService.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PasswordRecoveryPage(
+          authService: authService,
+          initialEmail: 'ana@example.com',
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Enviar código'));
+    await tester.pumpAndSettle();
+    expect(authService.resetEmail, 'ana@example.com');
+    expect(find.byKey(const ValueKey('recovery-otp')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('recovery-otp')), '12345');
+    await tester.tap(find.text('Verificar código'));
+    await tester.pumpAndSettle();
+    expect(authService.verifiedRecoveryToken, isNull);
+    expect(find.text('Escribe el código de 6 dígitos'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('recovery-otp')),
+      '123456',
+    );
+    await tester.tap(find.text('Verificar código'));
+    await tester.pumpAndSettle();
+    expect(authService.verifiedRecoveryEmail, 'ana@example.com');
+    expect(authService.verifiedRecoveryToken, '123456');
+    expect(find.byKey(const ValueKey('recovery-new-password')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('recovery-new-password')),
+      'nueva123',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('recovery-confirm-password')),
+      'nueva123',
+    );
+    await tester.ensureVisible(find.text('Restablecer contraseña'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restablecer contraseña'));
+    await tester.pumpAndSettle();
+    expect(authService.updatedPassword, 'nueva123');
+    expect(find.text('Recupera tu cuenta.'), findsNothing);
   });
 }

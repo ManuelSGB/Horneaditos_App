@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:horneaditos_backend/horneaditos_backend.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 const _cream = Color(0xFFFFF8EF);
 const _paper = Color(0xFFFFFEFA);
@@ -14,6 +20,7 @@ const _supabaseUrl = String.fromEnvironment(
 );
 const _supabasePublishableKey = String.fromEnvironment(
   'SUPABASE_PUBLISHABLE_KEY',
+  defaultValue: 'sb_publishable_2m3aXkeGspXxJ-GVkFZMPw_IYFHT8RU',
 );
 
 final supabase = Supabase.instance.client;
@@ -24,7 +31,7 @@ Future<void> main() async {
   if (_supabasePublishableKey.isEmpty) {
     throw StateError(
       'Falta SUPABASE_PUBLISHABLE_KEY. Inicia Flutter con '
-      '--dart-define=SUPABASE_PUBLISHABLE_KEY=<tu-clave-anon>.',
+      '--dart-define=SUPABASE_PUBLISHABLE_KEY=<tu-clave-publishable>.',
     );
   }
   backend = await HorneaditosBackend.initialize(
@@ -36,6 +43,14 @@ Future<void> main() async {
 
 bool _isValidEmail(String email) {
   return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email.trim());
+}
+
+String _imageName(String source) {
+  final uri = Uri.tryParse(source);
+  if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    return path.basename(uri.path);
+  }
+  return path.basename(source);
 }
 
 class HorneaditosApp extends StatelessWidget {
@@ -187,22 +202,14 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _resetPassword() async {
-    final email = _emailController.text.trim();
-    if (!_isValidEmail(email)) {
-      _showMessage(
-        'Escribe tu correo para enviarte el enlace de recuperación.',
-      );
-      return;
-    }
-
-    try {
-      await widget.authService.resetPassword(email);
-      _showMessage('Si el correo está registrado, recibirás un enlace.');
-    } on AuthException catch (error) {
-      _showMessage(error.message);
-    } on Exception {
-      _showMessage('No se pudo enviar el enlace. Comprueba tu conexión.');
-    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PasswordRecoveryPage(
+          authService: widget.authService,
+          initialEmail: _emailController.text.trim(),
+        ),
+      ),
+    );
   }
 
   void _showMessage(String message) {
@@ -306,6 +313,243 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                       ],
                     ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PasswordRecoveryPage extends StatefulWidget {
+  const PasswordRecoveryPage({
+    required this.authService,
+    this.initialEmail = '',
+    super.key,
+  });
+
+  final AuthService authService;
+  final String initialEmail;
+
+  @override
+  State<PasswordRecoveryPage> createState() => _PasswordRecoveryPageState();
+}
+
+class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
+  final _formKey = GlobalKey<FormState>();
+  late final _emailController = TextEditingController(
+    text: widget.initialEmail,
+  );
+  final _otpController = TextEditingController();
+  final _newPasswordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+  bool _codeSent = false;
+  bool _otpVerified = false;
+  bool _isSubmitting = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _otpController.dispose();
+    _newPasswordController.dispose();
+    _confirmPasswordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _continueRecovery() async {
+    if (_isSubmitting || !_formKey.currentState!.validate()) return;
+
+    setState(() => _isSubmitting = true);
+    try {
+      if (!_codeSent) {
+        await widget.authService.resetPassword(_emailController.text.trim());
+        if (mounted) setState(() => _codeSent = true);
+      } else if (!_otpVerified) {
+        await widget.authService.verifyRecoveryOtp(
+          email: _emailController.text.trim(),
+          token: _otpController.text.trim(),
+        );
+        if (mounted) setState(() => _otpVerified = true);
+      } else {
+        await widget.authService.updatePassword(_newPasswordController.text);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('La contraseña se restableció.')),
+          );
+          Navigator.of(context).pop();
+        }
+      }
+    } on AuthException catch (error) {
+      _showError(error.message);
+    } on Exception {
+      _showError(
+        _otpVerified
+            ? 'No se pudo guardar la nueva contraseña. Inténtalo de nuevo.'
+            : 'No se pudo completar la solicitud. Comprueba los datos y la conexión.',
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  Future<void> _resendCode() async {
+    if (_isSubmitting || !_isValidEmail(_emailController.text)) return;
+    setState(() => _isSubmitting = true);
+    try {
+      await widget.authService.resetPassword(_emailController.text.trim());
+      _otpController.clear();
+      _showInfo('Si el correo está registrado, recibirás otro código.');
+    } on AuthException catch (error) {
+      _showError(error.message);
+    } on Exception {
+      _showError('No se pudo reenviar el código. Comprueba tu conexión.');
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  void _showInfo(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _showError(String message) => _showInfo(message);
+
+  @override
+  Widget build(BuildContext context) {
+    final title = !_codeSent
+        ? 'Recupera tu cuenta.'
+        : !_otpVerified
+        ? 'Revisa tu correo.'
+        : 'Crea una contraseña nueva.';
+    final buttonLabel = _isSubmitting
+        ? 'Un momento…'
+        : !_codeSent
+        ? 'Enviar código'
+        : !_otpVerified
+        ? 'Verificar código'
+        : 'Restablecer contraseña';
+
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          tooltip: 'Volver',
+          onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const _BrandMark(compact: true),
+                    const SizedBox(height: 34),
+                    const _Eyebrow('RESTABLECER CONTRASEÑA'),
+                    const SizedBox(height: 9),
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      !_codeSent
+                          ? 'Te enviaremos un código de 6 dígitos a tu correo.'
+                          : !_otpVerified
+                          ? 'Ingresa el código de 6 dígitos que recibiste por correo.'
+                          : 'Elige una contraseña de al menos 6 caracteres.',
+                    ),
+                    const SizedBox(height: 28),
+                    const _FieldLabel('Correo electrónico'),
+                    TextFormField(
+                      key: const ValueKey('recovery-email'),
+                      controller: _emailController,
+                      enabled: !_codeSent,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        hintText: 'hola@ejemplo.com',
+                        prefixIcon: Icon(Icons.alternate_email_rounded),
+                      ),
+                      validator: (value) => !_isValidEmail(value ?? '')
+                          ? 'Escribe un correo válido'
+                          : null,
+                    ),
+                    if (_codeSent && !_otpVerified) ...[
+                      const SizedBox(height: 18),
+                      const _FieldLabel('Código OTP'),
+                      TextFormField(
+                        key: const ValueKey('recovery-otp'),
+                        controller: _otpController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        decoration: const InputDecoration(
+                          hintText: '000000',
+                          prefixIcon: Icon(Icons.pin_outlined),
+                          counterText: '',
+                        ),
+                        validator: (value) =>
+                            !RegExp(r'^\d{6}$').hasMatch(value ?? '')
+                            ? 'Escribe el código de 6 dígitos'
+                            : null,
+                      ),
+                    ],
+                    if (_otpVerified) ...[
+                      const SizedBox(height: 18),
+                      const _FieldLabel('Nueva contraseña'),
+                      TextFormField(
+                        key: const ValueKey('recovery-new-password'),
+                        controller: _newPasswordController,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          hintText: 'Mínimo 6 caracteres',
+                          prefixIcon: Icon(Icons.lock_outline_rounded),
+                        ),
+                        validator: (value) => value == null || value.length < 6
+                            ? 'Usa al menos 6 caracteres'
+                            : null,
+                      ),
+                      const SizedBox(height: 18),
+                      const _FieldLabel('Confirma la contraseña'),
+                      TextFormField(
+                        key: const ValueKey('recovery-confirm-password'),
+                        controller: _confirmPasswordController,
+                        obscureText: true,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) => _continueRecovery(),
+                        decoration: const InputDecoration(
+                          hintText: 'Repite la contraseña',
+                          prefixIcon: Icon(Icons.lock_outline_rounded),
+                        ),
+                        validator: (value) =>
+                            value != _newPasswordController.text
+                            ? 'Las contraseñas no coinciden'
+                            : null,
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    _PrimaryButton(
+                      label: buttonLabel,
+                      onPressed: _isSubmitting ? null : _continueRecovery,
+                    ),
+                    if (_codeSent && !_otpVerified)
+                      Align(
+                        alignment: Alignment.center,
+                        child: TextButton(
+                          onPressed: _isSubmitting ? null : _resendCode,
+                          child: const Text('Reenviar código'),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -792,16 +1036,16 @@ class _AddRecipePageState extends State<AddRecipePage> {
   late final _preparationController = TextEditingController(
     text: widget.recipe?.preparation,
   );
-  late final _imageController = TextEditingController(
-    text: widget.recipe?.imageUrl,
-  );
   String? _category;
+  String? _selectedImagePath;
   bool _isSubmitting = false;
+  final _imagePicker = ImagePicker();
 
   @override
   void initState() {
     super.initState();
     _category = widget.recipe?.category;
+    _selectedImagePath = widget.recipe?.imageUrl;
   }
 
   @override
@@ -810,8 +1054,80 @@ class _AddRecipePageState extends State<AddRecipePage> {
     _durationController.dispose();
     _ingredientsController.dispose();
     _preparationController.dispose();
-    _imageController.dispose();
     super.dispose();
+  }
+
+  Future<void> _selectImage() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              key: const ValueKey('recipe-image-camera'),
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Cámara'),
+              onTap: () => Navigator.of(context).pop(ImageSource.camera),
+            ),
+            ListTile(
+              key: const ValueKey('recipe-image-gallery'),
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Galería'),
+              onTap: () => Navigator.of(context).pop(ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
+    try {
+      final selected = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 2048,
+        maxHeight: 2048,
+      );
+      if (selected == null) return;
+
+      final extension = path.extension(selected.path).toLowerCase();
+      if (!const {
+        '.jpg',
+        '.jpeg',
+        '.png',
+        '.webp',
+        '.gif',
+        '.heic',
+      }.contains(extension)) {
+        throw FormatException(
+          'El formato de imagen seleccionado no es válido.',
+        );
+      }
+
+      final appDirectory = await getApplicationDocumentsDirectory();
+      final imagesDirectory = Directory(
+        path.join(appDirectory.path, 'recipe_images'),
+      );
+      await imagesDirectory.create(recursive: true);
+      final destinationPath = path.join(
+        imagesDirectory.path,
+        '${const Uuid().v4()}$extension',
+      );
+      await File(selected.path).copy(destinationPath);
+      if (mounted) setState(() => _selectedImagePath = destinationPath);
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              source == ImageSource.camera
+                  ? 'No se pudo tomar la foto: $error'
+                  : 'No se pudo seleccionar la imagen: $error',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _publish() async {
@@ -826,9 +1142,7 @@ class _AddRecipePageState extends State<AddRecipePage> {
             duration: _durationController.text.trim(),
             ingredients: _ingredientsController.text.trim(),
             preparation: _preparationController.text.trim(),
-            imageUrl: _imageController.text.trim().isEmpty
-                ? null
-                : _imageController.text.trim(),
+            imageUrl: _selectedImagePath,
           )
         : previous.copyWith(
             category: _category!,
@@ -836,10 +1150,8 @@ class _AddRecipePageState extends State<AddRecipePage> {
             duration: _durationController.text.trim(),
             ingredients: _ingredientsController.text.trim(),
             preparation: _preparationController.text.trim(),
-            imageUrl: _imageController.text.trim().isEmpty
-                ? null
-                : _imageController.text.trim(),
-            clearImageUrl: _imageController.text.trim().isEmpty,
+            imageUrl: _selectedImagePath,
+            clearImageUrl: _selectedImagePath == null,
             updatedAt: DateTime.now().toUtc(),
             sincronizado: false,
           );
@@ -866,7 +1178,20 @@ class _AddRecipePageState extends State<AddRecipePage> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(22, 18, 22, 28),
             children: [
-              const _BrandMark(compact: true),
+              Row(
+                children: [
+                  const _BrandMark(compact: true),
+                  const Spacer(),
+                  IconButton(
+                    key: const ValueKey('back-from-recipe'),
+                    tooltip: 'Volver',
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
+                ],
+              ),
               const SizedBox(height: 30),
               _Eyebrow(widget.isEditing ? 'EDITAR RECETA' : 'AGREGAR RECETA'),
               const SizedBox(height: 9),
@@ -958,16 +1283,54 @@ class _AddRecipePageState extends State<AddRecipePage> {
                     : null,
               ),
               const SizedBox(height: 16),
-              const _FieldLabel('URL de imagen (opcional)'),
-              TextFormField(
-                key: const ValueKey('recipe-image'),
-                controller: _imageController,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  hintText: 'https://ejemplo.com/receta.jpg',
-                  prefixIcon: Icon(Icons.image_outlined),
+              const _FieldLabel('Imagen de la receta'),
+              OutlinedButton.icon(
+                key: const ValueKey('select-recipe-image'),
+                onPressed: _isSubmitting ? null : _selectImage,
+                icon: const Icon(Icons.add_a_photo_outlined),
+                label: Text(
+                  _selectedImagePath == null
+                      ? 'Agregar imagen'
+                      : 'Cambiar imagen',
                 ),
               ),
+              if (_selectedImagePath != null) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 96,
+                      height: 96,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: _RecipeImage(
+                          source: _selectedImagePath,
+                          fit: BoxFit.cover,
+                          placeholder: const Icon(
+                            Icons.image_not_supported_outlined,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _imageName(_selectedImagePath!),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('remove-recipe-image'),
+                      tooltip: 'Quitar imagen',
+                      onPressed: _isSubmitting
+                          ? null
+                          : () => setState(() => _selectedImagePath = null),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 24),
               _PrimaryButton(
                 label: _isSubmitting
@@ -1002,6 +1365,7 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   late Future<(UserProfile, List<Recipe>)> _profileFuture = _loadProfile();
   bool _hasChanges = false;
+  final Set<String> _syncingRecipeIds = {};
 
   Future<(UserProfile, List<Recipe>)> _loadProfile() async {
     final profile = await widget.recipeRepository.getCurrentProfile();
@@ -1063,6 +1427,39 @@ class _ProfilePageState extends State<ProfilePage> {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('No se pudo eliminar: $error')));
+      }
+    }
+  }
+
+  Future<void> _syncRecipe(Recipe recipe) async {
+    if (_syncingRecipeIds.contains(recipe.id)) return;
+    setState(() => _syncingRecipeIds.add(recipe.id));
+    try {
+      await widget.recipeRepository.syncPending();
+      final refreshedProfile = await _loadProfile();
+      if (!mounted) return;
+      final isSynchronized = refreshedProfile.$2.any(
+        (item) => item.id == recipe.id && item.sincronizado,
+      );
+      setState(() {
+        _profileFuture = Future.value(refreshedProfile);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isSynchronized ? 'Receta sincronizada en la nube.' : 'La receta sigue pendiente. Revisa tu conexión e inténtalo de nuevo.',
+          ),
+        ),
+      );
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo sincronizar la receta: $error')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _syncingRecipeIds.remove(recipe.id));
       }
     }
   }
@@ -1212,6 +1609,8 @@ class _ProfilePageState extends State<ProfilePage> {
                   for (final recipe in recipes) ...[
                     _OwnedRecipeCard(
                       recipe: recipe,
+                      isSyncing: _syncingRecipeIds.contains(recipe.id),
+                      onSync: () => _syncRecipe(recipe),
                       onEdit: () => _editRecipe(recipe),
                       onDelete: () => _deleteRecipe(recipe),
                     ),
@@ -1231,11 +1630,15 @@ class _ProfilePageState extends State<ProfilePage> {
 class _OwnedRecipeCard extends StatelessWidget {
   const _OwnedRecipeCard({
     required this.recipe,
+    required this.isSyncing,
+    required this.onSync,
     required this.onEdit,
     required this.onDelete,
   });
 
   final Recipe recipe;
+  final bool isSyncing;
+  final VoidCallback onSync;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -1251,7 +1654,67 @@ class _OwnedRecipeCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(recipe.category, style: const TextStyle(color: _muted)),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  recipe.category,
+                  style: const TextStyle(color: _muted),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      recipe.sincronizado
+                          ? Icons.cloud_done_outlined
+                          : Icons.cloud_upload_outlined,
+                      size: 15,
+                      color: recipe.sincronizado ? Colors.green : _caramel,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        recipe.sincronizado
+                            ? 'Sincronizada en la nube'
+                            : 'Pendiente de sincronizar',
+                        textAlign: TextAlign.end,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: recipe.sincronizado ? Colors.green : _caramel,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                    if (!recipe.sincronizado)
+                      IconButton(
+                        key: ValueKey('sync-${recipe.id}'),
+                        tooltip: 'Sincronizar ahora',
+                        onPressed: isSyncing ? null : onSync,
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        icon: isSyncing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 19),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 5),
           Text(
             recipe.name,
@@ -1391,13 +1854,15 @@ class RecipeDetailPage extends StatelessWidget {
           if (recipe.imageUrl != null)
             ClipRRect(
               borderRadius: BorderRadius.circular(18),
-              child: Image.network(
-                recipe.imageUrl!,
+              child: SizedBox(
                 height: 220,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox(
-                  height: 140,
-                  child: Icon(Icons.cake_rounded, size: 72, color: _caramel),
+                child: _RecipeImage(
+                  source: recipe.imageUrl,
+                  fit: BoxFit.cover,
+                  placeholder: const SizedBox(
+                    height: 140,
+                    child: Icon(Icons.cake_rounded, size: 72, color: _caramel),
+                  ),
                 ),
               ),
             ),
@@ -1524,6 +1989,40 @@ class _PrimaryButton extends StatelessWidget {
   }
 }
 
+class _RecipeImage extends StatelessWidget {
+  const _RecipeImage({
+    required this.source,
+    required this.fit,
+    required this.placeholder,
+  });
+
+  final String? source;
+  final BoxFit fit;
+  final Widget placeholder;
+
+  @override
+  Widget build(BuildContext context) {
+    final imagePath = source;
+    if (imagePath == null) return placeholder;
+
+    final uri = Uri.tryParse(imagePath);
+    final isRemote =
+        uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+    final image = isRemote
+        ? Image.network(
+            imagePath,
+            fit: fit,
+            errorBuilder: (_, _, _) => placeholder,
+          )
+        : Image.file(
+            File(imagePath),
+            fit: fit,
+            errorBuilder: (_, _, _) => placeholder,
+          );
+    return image;
+  }
+}
+
 class _RecipeRow extends StatelessWidget {
   const _RecipeRow({required this.recipe, required this.onTap});
 
@@ -1553,24 +2052,18 @@ class _RecipeRow extends StatelessWidget {
                   color: const Color(0xFFF3DFC9),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: recipe.imageUrl == null
-                    ? const Icon(
-                        Icons.cookie_rounded,
-                        color: _caramel,
-                        size: 34,
-                      )
-                    : ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Image.network(
-                          recipe.imageUrl!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const Icon(
-                            Icons.cookie_rounded,
-                            color: _caramel,
-                            size: 34,
-                          ),
-                        ),
-                      ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: _RecipeImage(
+                    source: recipe.imageUrl,
+                    fit: BoxFit.cover,
+                    placeholder: const Icon(
+                      Icons.cookie_rounded,
+                      color: _caramel,
+                      size: 34,
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(width: 13),
               Expanded(
