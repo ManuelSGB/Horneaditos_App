@@ -1618,7 +1618,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   ],
                 const SizedBox(height: 8),
                 const Text(
-                  'tus galletas alimentan varias familias y el corazón de quien amas',
+                  'Tus galletas alimentan varias familias y el corazón de quien amas',
                 ),
               ],
             );

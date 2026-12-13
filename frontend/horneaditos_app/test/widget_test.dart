@@ -345,7 +345,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'tus galletas alimentan varias familias y el corazón de quien amas',
+        'Tus galletas alimentan varias familias y el corazón de quien amas',
       ),
       findsOneWidget,
     );
