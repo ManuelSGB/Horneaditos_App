@@ -161,6 +161,7 @@ void main() {
     );
 
     expect(find.text('Horneaditos'), findsOneWidget);
+    expect(find.byKey(const ValueKey('brand-mark-icon')), findsOneWidget);
     expect(find.text('Qué bueno verte de nuevo.'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Registrarme').first);
@@ -340,6 +341,14 @@ void main() {
     expect(find.text('Manuel Galindo'), findsOneWidget);
     expect(find.text('Número de recetas publicadas'), findsOneWidget);
     expect(find.text('Galletas de chocolate'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'tus galletas alimentan varias familias y el corazón de quien amas',
+      ),
+      findsOneWidget,
+    );
 
     await tester.ensureVisible(find.text('Editar'));
     await tester.pumpAndSettle();
@@ -367,6 +376,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.recipes.single.name, 'Galletas editadas');
     expect(find.text('Galletas editadas'), findsOneWidget);
+  });
+
+  testWidgets('la imagen de receta se puede ampliar y cerrar', (
+    WidgetTester tester,
+  ) async {
+    final recipe = Recipe.create(
+      category: 'CALIENTES',
+      name: 'Pan casero',
+      duration: '40 minutos',
+      ingredients: 'Harina y levadura',
+      preparation: 'Amasar y hornear',
+      imageUrl: 'https://example.com/pan.jpg',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: RecipeDetailPage(recipe: recipe)),
+    );
+    await tester.tap(find.byKey(const ValueKey('expand-recipe-image')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('close-fullscreen-recipe-image')),
+      findsOneWidget,
+    );
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey('close-fullscreen-recipe-image')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expand-recipe-image')), findsOneWidget);
   });
 
   testWidgets('publica recetas desde el formulario y actualiza el foro', (

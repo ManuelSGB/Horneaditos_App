@@ -1617,7 +1617,9 @@ class _ProfilePageState extends State<ProfilePage> {
                     const SizedBox(height: 12),
                   ],
                 const SizedBox(height: 8),
-                const Text('Tu toque especial ya forma parte de nuestra mesa.'),
+                const Text(
+                  'tus galletas alimentan varias familias y el corazón de quien amas',
+                ),
               ],
             );
           },
@@ -1852,16 +1854,29 @@ class RecipeDetailPage extends StatelessWidget {
         padding: const EdgeInsets.all(22),
         children: [
           if (recipe.imageUrl != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: SizedBox(
-                height: 220,
-                child: _RecipeImage(
-                  source: recipe.imageUrl,
-                  fit: BoxFit.cover,
-                  placeholder: const SizedBox(
-                    height: 140,
-                    child: Icon(Icons.cake_rounded, size: 72, color: _caramel),
+            GestureDetector(
+              key: const ValueKey('expand-recipe-image'),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      _FullScreenRecipeImage(source: recipe.imageUrl!),
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: SizedBox(
+                  height: 220,
+                  child: _RecipeImage(
+                    source: recipe.imageUrl,
+                    fit: BoxFit.cover,
+                    placeholder: const SizedBox(
+                      height: 140,
+                      child: Icon(
+                        Icons.cake_rounded,
+                        size: 72,
+                        color: _caramel,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1881,6 +1896,54 @@ class RecipeDetailPage extends StatelessWidget {
           const SizedBox(height: 8),
           Text(recipe.preparation),
         ],
+      ),
+    );
+  }
+}
+
+class _FullScreenRecipeImage extends StatelessWidget {
+  const _FullScreenRecipeImage({required this.source});
+
+  final String source;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 4,
+                child: Center(
+                  child: _RecipeImage(
+                    source: source,
+                    fit: BoxFit.contain,
+                    placeholder: const Icon(
+                      Icons.broken_image_outlined,
+                      color: Colors.white70,
+                      size: 56,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                key: const ValueKey('close-fullscreen-recipe-image'),
+                tooltip: 'Cerrar imagen',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded),
+                color: Colors.white,
+                style: IconButton.styleFrom(backgroundColor: Colors.black54),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1915,17 +1978,14 @@ class _BrandMark extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: compact ? 40 : 52,
-          height: compact ? 40 : 52,
-          decoration: BoxDecoration(
-            color: _butter,
-            borderRadius: BorderRadius.circular(compact ? 13 : 17),
-          ),
-          child: Icon(
-            Icons.cake_rounded,
-            color: _cocoa,
-            size: compact ? 24 : 31,
+        ClipRRect(
+          borderRadius: BorderRadius.circular(compact ? 13 : 17),
+          child: Image.asset(
+            'assets/app_icon.png',
+            key: const ValueKey('brand-mark-icon'),
+            width: compact ? 40 : 52,
+            height: compact ? 40 : 52,
+            fit: BoxFit.cover,
           ),
         ),
         const SizedBox(width: 11),
